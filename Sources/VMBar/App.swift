@@ -48,31 +48,64 @@ private final class StatusMenu: NSObject, NSApplicationDelegate {
         }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
-        Task { await model.refresh() }
+        Task { await model.refresh(preservingFailure: true) }
     }
 }
 
 @MainActor
 final class MenuModel: ObservableObject {
+    private enum Activity {
+        case reading
+        case starting(StopTarget)
+        case checkingStop(StopTarget)
+        case stopping(StopTarget)
+
+        var label: String {
+            switch self {
+            case .reading: return "正在读取状态"
+            case .starting(let target): return "正在启动「\(target.name)」"
+            case .checkingStop(let target): return "正在检查「\(target.name)」的运行任务"
+            case .stopping(let target): return "「\(target.name)」正在\(target.stopVerb)"
+            }
+        }
+
+        var failureTitle: String {
+            switch self {
+            case .reading: return "读取状态失败"
+            case .starting(let target): return "启动「\(target.name)」失败"
+            case .checkingStop(let target), .stopping(let target): return "「\(target.name)」\(target.stopVerb)失败"
+            }
+        }
+    }
+
     struct Confirmation {
         let target: StopTarget
         let impact: StopImpact
     }
 
     @Published private(set) var snapshot = Snapshot()
-    @Published private(set) var progress: String?
+    @Published private var activity: Activity?
     @Published private(set) var lastRead: Date?
     @Published private(set) var failure: String?
     @Published private(set) var confirmation: Confirmation?
     private var manager: Manager?
 
-    var busy: Bool { progress != nil || confirmation != nil }
+    var progress: String? { activity?.label }
+    var busy: Bool { activity != nil || confirmation != nil }
 
-    func refresh() async {
+    func pendingState(for target: StopTarget) -> ResourceState? {
+        switch activity {
+        case .starting(let resource) where resource.rowID == target.rowID: return .starting
+        case .stopping(let resource) where resource.rowID == target.rowID: return .stopping
+        default: return nil
+        }
+    }
+
+    func refresh(preservingFailure: Bool = false) async {
         guard !busy else { return }
-        progress = "正在读取状态"
-        defer { progress = nil }
-        failure = nil
+        activity = .reading
+        defer { activity = nil }
+        if !preservingFailure { failure = nil }
         do {
             let current = Manager(configuration: try Configuration.load())
             manager = current
@@ -88,17 +121,17 @@ final class MenuModel: ObservableObject {
 
     func start(_ target: StopTarget) async {
         guard !busy, let manager else { return }
-        await perform("正在启动", with: manager) { try await manager.start(target) }
+        await perform(.starting(target), with: manager) { try await manager.start(target) }
     }
 
     func prepareStop(_ target: StopTarget) async {
         guard !busy, let manager else { return }
-        await perform("正在检查停机影响", with: manager) {
+        await perform(.checkingStop(target), with: manager) {
             let impact = try await manager.stopImpact(target)
             if impact.needsConfirmation {
                 confirmation = Confirmation(target: target, impact: impact)
             } else {
-                progress = "正在停止"
+                activity = .stopping(target)
                 try await manager.stop(target, accepting: impact)
             }
         }
@@ -109,18 +142,38 @@ final class MenuModel: ObservableObject {
     func confirmStop() async {
         guard let confirmation, let manager else { return }
         self.confirmation = nil
-        await perform("正在停止", with: manager) {
+        await perform(.stopping(confirmation.target), with: manager) {
             try await manager.stop(confirmation.target, accepting: confirmation.impact)
         }
     }
 
-    private func perform(_ label: String, with manager: Manager, operation: () async throws -> Void) async {
-        progress = label
+    private func perform(_ phase: Activity, with manager: Manager, operation: () async throws -> Void) async {
+        activity = phase
         failure = nil
-        defer { progress = nil }
+        defer { activity = nil }
         do { try await operation() }
-        catch { failure = error.localizedDescription }
+        catch {
+            let title = activity?.failureTitle ?? phase.failureTitle
+            failure = "\(title)\n\(error.localizedDescription)"
+            activity = .reading
+        }
         snapshot = await manager.snapshot()
         lastRead = Date()
+    }
+}
+
+extension StopTarget {
+    var stopVerb: String {
+        switch self {
+        case .machine: return "关机"
+        case .service: return "停止"
+        }
+    }
+
+    fileprivate var rowID: String {
+        switch self {
+        case .machine(let machine): return "machine:" + machine.id
+        case .service(let service): return "service:" + service.id
+        }
     }
 }
