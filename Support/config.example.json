@@ -1,0 +1,29 @@
+{
+  "limaHomes": ["~/lima-containers"],
+  "machines": [
+    {
+      "engine": "tart",
+      "name": "macos-dev"
+    },
+    {
+      "engine": "lima",
+      "name": "build",
+      "affectedServices": ["构建服务"]
+    }
+  ],
+  "podman": [
+    {
+      "home": "~/lima-containers",
+      "vm": "apps",
+      "rootful": true,
+      "bootPolicy": "existing",
+      "readyTimeout": 90,
+      "groups": [
+        {
+          "name": "示例应用",
+          "containers": ["example-db", "example-web"]
+        }
+      ]
+    }
+  ]
+}
