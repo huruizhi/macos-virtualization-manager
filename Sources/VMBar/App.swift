@@ -4,14 +4,51 @@ import VMCore
 
 @main
 @MainActor
-struct VirtualizationManagerApp: App {
-    @StateObject private var model = MenuModel()
+enum VirtualizationManagerApp {
+    static func main() {
+        let app = NSApplication.shared
+        let menu = StatusMenu()
+        app.setActivationPolicy(.accessory)
+        app.delegate = menu
+        withExtendedLifetime(menu) { app.run() }
+    }
+}
 
-    var body: some Scene {
-        MenuBarExtra("虚拟化管理", systemImage: "server.rack") {
-            ResourceMenu(model: model)
+@MainActor
+private final class StatusMenu: NSObject, NSApplicationDelegate {
+    private let model = MenuModel()
+    private let popover = NSPopover()
+    private var item: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: ResourceMenu(model: model))
+
+        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: "虚拟化管理")
+            button.toolTip = "虚拟化管理"
+            button.target = self
+            button.action = #selector(toggleMenu)
         }
-        .menuBarExtraStyle(.window)
+        item = statusItem
+    }
+
+    @objc private func toggleMenu() {
+        if popover.isShown {
+            popover.close()
+            return
+        }
+        guard let button = item?.button else { return }
+        model.cancelStop()
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        Task { await model.refresh() }
     }
 }
 
@@ -24,6 +61,7 @@ final class MenuModel: ObservableObject {
 
     @Published private(set) var snapshot = Snapshot()
     @Published private(set) var progress: String?
+    @Published private(set) var lastRead: Date?
     @Published private(set) var failure: String?
     @Published private(set) var confirmation: Confirmation?
     private var manager: Manager?
@@ -39,9 +77,11 @@ final class MenuModel: ObservableObject {
             let current = Manager(configuration: try Configuration.load())
             manager = current
             snapshot = await current.snapshot()
+            lastRead = Date()
         } catch {
             manager = nil
             snapshot = Snapshot()
+            lastRead = nil
             failure = "无法读取配置。\n\(error.localizedDescription)"
         }
     }
@@ -81,5 +121,6 @@ final class MenuModel: ObservableObject {
         do { try await operation() }
         catch { failure = error.localizedDescription }
         snapshot = await manager.snapshot()
+        lastRead = Date()
     }
 }

@@ -30,7 +30,7 @@
 
 ## 技术设计
 
-- **界面**使用 SwiftUI `MenuBarExtra` 的弹出样式。应用在菜单栏中呈现，每台虚拟机独立一行。容器服务行可以展开。 [Apple MenuBarExtra 文档](https://developer.apple.com/documentation/swiftui/menubarextra)
+- **界面**使用 AppKit 菜单栏图标和弹出面板承载 SwiftUI 列表。面板每次打开时读取状态。每台虚拟机独立一行，点击服务组可展开容器状态。
 - **生命周期**分别接入 Tart、Lima 和 Podman。操作层负责读取状态、调用启动或停止、检查依赖并回读结果。界面通过同一入口触发操作。命令用独立进程传递参数，设置超时，按资源串行执行。 [Tart 文档](https://tart.run/quick-start/) · [Lima 环境变量](https://lima-vm.io/docs/config/environment-variables/) · [Podman 容器状态](https://docs.podman.io/en/latest/markdown/podman-ps.1.html)
 - **实例识别**使用后端、实例所在目录和名称。Lima 的目录配置可以指向外置盘，引擎不可用、磁盘断开和状态读取失败分别显示原因。
 - **已有启动方式**按配置适配，例如已有 launchd 启动入口的 Tart 实例。Tart 的普通停止命令可能在超时后强制终止，因此优雅停止路径需要支持可回读且避免强制退出的停机方式。超时后显示实际状态。

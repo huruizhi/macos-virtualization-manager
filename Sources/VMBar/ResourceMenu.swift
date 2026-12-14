@@ -6,141 +6,151 @@ struct ResourceMenu: View {
     @ObservedObject var model: MenuModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             header
             Divider()
+
+            if let confirmation = model.confirmation {
+                stopConfirmation(confirmation)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+            }
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let confirmation = model.confirmation {
-                        stopConfirmation(confirmation)
-                    }
+                VStack(alignment: .leading, spacing: 14) {
                     if let failure = model.failure {
-                        Label(failure, systemImage: "exclamationmark.circle")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                            .textSelection(.enabled)
+                        notice(failure, icon: "exclamationmark.circle", color: .red)
                     }
-                    section("虚拟机") {
-                        if model.snapshot.machines.isEmpty && model.progress == nil {
-                            Text("未找到虚拟机").foregroundStyle(.secondary).font(.callout)
+                    if model.snapshot.machines.isEmpty && model.snapshot.services.isEmpty {
+                        if model.progress == nil && model.failure == nil {
+                            Label("未检测到虚拟机或容器服务", systemImage: "tray")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 28)
                         }
-                        ForEach(model.snapshot.machines) { machine in machineRow(machine) }
+                    } else {
+                        resourceSection("虚拟机", items: model.snapshot.machines, row: machineRow)
+                        resourceSection("容器服务", items: model.snapshot.services, row: serviceRow)
                     }
-                    if !model.snapshot.services.isEmpty {
-                        section("容器服务") {
-                            ForEach(model.snapshot.services) { service in serviceRow(service) }
-                        }
-                    }
-                    ForEach(Array(model.snapshot.notices.enumerated()), id: \.offset) { _, notice in
-                        Label(notice, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                    ForEach(Array(model.snapshot.notices.enumerated()), id: \.offset) { _, message in
+                        notice(message, icon: "exclamationmark.triangle", color: .orange)
                     }
                 }
-                .padding(14)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+
             Divider()
-            HStack {
-                if let progress = model.progress {
-                    ProgressView().scaleEffect(0.65).frame(width: 16, height: 16)
-                    Text(progress).foregroundStyle(.secondary).font(.caption)
-                }
-                Spacer()
-                Button("退出") { NSApp.terminate(nil) }
-                    .buttonStyle(.borderless)
-                    .disabled(model.progress != nil)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            footer
         }
-        .frame(width: 372, height: 440)
-        .task { await model.refresh() }
+        .frame(width: 414, height: 512)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "server.rack").foregroundStyle(.secondary)
-            Text("虚拟化管理").font(.headline)
+        HStack(spacing: 10) {
+            Image(systemName: "server.rack")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 34, height: 34)
+                .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            Text("虚拟化管理")
+                .font(.system(size: 16, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
                 Task { await model.refresh() }
             } label: {
                 Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             .help("刷新状态")
             .accessibilityLabel("刷新状态")
             .disabled(model.busy)
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0, content: content)
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if let progress = model.progress {
+                ProgressView().controlSize(.small)
+                Text(progress)
+            } else if let lastRead = model.lastRead {
+                let time = lastRead.formatted(date: .omitted, time: .standard)
+                Text("读取于 \(time)").monospacedDigit()
+            }
+            Spacer()
+            Button("退出") { NSApp.terminate(nil) }
+                .buttonStyle(.borderless)
+                .disabled(model.progress != nil)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .frame(height: 34)
+    }
+
+    @ViewBuilder
+    private func resourceSection<Item: Identifiable, Row: View>(
+        _ title: String, items: [Item], @ViewBuilder row: @escaping (Item) -> Row
+    ) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, 4)
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { Divider().padding(.leading, 46) }
+                        row(item)
+                    }
+                }
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5))
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 
     private func machineRow(_ machine: Machine) -> some View {
-        let target = StopTarget.machine(machine)
-        let canStart = machine.state == .stopped || (machine.engine == .tart && machine.state == .suspended)
-        return HStack(alignment: .center, spacing: 9) {
-            Image(systemName: machine.engine == .tart ? "macwindow" : "server.rack")
-                .frame(width: 20)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(machine.name).font(.callout.weight(.medium)).lineLimit(1)
-                statusLine([machine.system, machine.engine == .tart ? "Tart" : "Lima"], state: machine.state)
-            }
-            Spacer(minLength: 4)
-            actions(for: target, canStart: canStart, canStop: machine.state == .running)
+        let resuming = machine.engine == .tart && machine.state == .suspended
+        return HStack(spacing: 10) {
+            resourceTitle(machine.name, detail: machine.system + (machine.engine == .tart ? " · Tart" : " · Lima"),
+                          icon: machine.engine == .tart ? "macwindow" : "server.rack")
+                .help(machine.home)
+            Spacer(minLength: 2)
+            stateBadge(machine.state)
+            actions(for: .machine(machine), canStart: machine.state == .stopped || resuming,
+                    canStop: machine.state == .running, resuming: resuming)
         }
-        .help(machine.home)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 45)
     }
 
     private func serviceRow(_ service: Service) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 8) {
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(service.containers) { container in
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(container.name).lineLimit(2).textSelection(.enabled)
-                                Spacer(minLength: 4)
-                                Text(stateLabel(container.state)).foregroundStyle(.secondary)
-                            }
-                            .font(.caption)
-                        }
-                        if let message = service.message {
-                            Text(message).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.top, 6)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(service.name).font(.callout.weight(.medium))
-                        statusLine([service.machine.name], state: service.state)
-                    }
-                }
-                actions(for: .service(service), canStart: service.canStart, canStop: service.canStop)
-            }
-            if let message = service.message, !service.canStart, !service.canStop {
-                Text(message).font(.caption2).foregroundStyle(.secondary)
-            }
+        ServiceRow(service: service) {
+            actions(for: .service(service), canStart: service.canStart, canStop: service.canStop)
         }
-        .padding(.vertical, 7)
     }
 
-    @ViewBuilder
-    private func actions(for target: StopTarget, canStart: Bool, canStop: Bool) -> some View {
-        HStack(spacing: 5) {
+    private func actions(for target: StopTarget, canStart: Bool, canStop: Bool, resuming: Bool = false) -> some View {
+        HStack(spacing: 4) {
             if canStart {
-                Button("启动") { Task { await model.start(target) } }
+                Button(resuming ? "继续" : "启动") { Task { await model.start(target) } }
+                    .tint(.accentColor)
             }
             if canStop {
                 Button("停止") { Task { await model.prepareStop(target) } }
@@ -148,35 +158,34 @@ struct ResourceMenu: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
+        .frame(minWidth: 44, alignment: .trailing)
         .disabled(model.busy)
-    }
-
-    private func statusLine(_ context: [String], state: ResourceState) -> some View {
-        HStack(spacing: 4) {
-            Text(context.joined(separator: " · "))
-                .foregroundStyle(.secondary)
-            Circle()
-                .fill(stateColor(state))
-                .frame(width: 5, height: 5)
-                .accessibilityHidden(true)
-            Text(stateLabel(state)).foregroundStyle(.secondary)
-        }
-        .font(.caption)
-        .lineLimit(1)
     }
 
     private func stopConfirmation(_ value: MenuModel.Confirmation) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("停止 \(value.target.name)？").font(.callout.weight(.semibold))
+            Label("停止 \(value.target.name)？", systemImage: "exclamationmark.circle")
+                .font(.callout.weight(.semibold))
             if !value.impact.affected.isEmpty {
-                Text("将停止 " + value.impact.affected.joined(separator: "、"))
-                    .font(.caption)
+                let affected = "将停止 " + value.impact.affected.joined(separator: "、")
+                ViewThatFits(in: .vertical) {
+                    Text(affected)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        Text(affected)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxHeight: 60)
             }
             if value.impact.activityUnknown {
                 Text("无法确认是否有正在运行的任务，请确认当前可以停机。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: model.cancelStop)
                 Button("确认停止", role: .destructive) { Task { await model.confirmStop() } }
@@ -185,26 +194,125 @@ struct ResourceMenu: View {
             .disabled(model.progress != nil)
         }
         .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func stateColor(_ state: ResourceState) -> Color {
-        switch state {
-        case .running: return .green
-        case .starting, .stopping, .partial, .suspended: return .orange
-        case .stopped, .unavailable: return .secondary
+    private func notice(_ message: String, icon: String, color: Color) -> some View {
+        Label {
+            Text(message)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        } icon: {
+            Image(systemName: icon).foregroundStyle(color)
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct ServiceRow<Actions: View>: View {
+    let service: Service
+    @ViewBuilder let actions: () -> Actions
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        resourceTitle(service.name, detail: service.machine.name, icon: "shippingbox")
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(service.name)
+                .accessibilityValue(expanded ? "容器详情已展开" : "容器详情已收起")
+                stateBadge(service.state)
+                actions()
+            }
+            .frame(minHeight: 45)
+
+            if expanded || (service.message != nil && !service.canStart && !service.canStop) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if expanded {
+                        ForEach(service.containers) { container in
+                            HStack(spacing: 8) {
+                                Text(container.name).textSelection(.enabled)
+                                Spacer(minLength: 2)
+                                Text(stateLabel(container.state)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let message = service.message {
+                        Text(message).foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
+                .padding(.leading, 36)
+                .padding(.bottom, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 10)
+    }
+}
+
+private func resourceTitle(_ title: String, detail: String, icon: String) -> some View {
+    HStack(spacing: 8) {
+        Image(systemName: icon)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.callout.weight(.semibold)).lineLimit(1)
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
+}
 
-    private func stateLabel(_ state: ResourceState) -> String {
-        switch state {
-        case .running: return "运行中"
-        case .stopped: return "已停止"
-        case .suspended: return "已挂起"
-        case .starting: return "启动中"
-        case .stopping: return "停止中"
-        case .partial: return "部分运行"
-        case .unavailable: return "不可用"
-        }
+private func stateBadge(_ state: ResourceState) -> some View {
+    let color: Color = switch state {
+    case .running: .green
+    case .starting, .stopping, .partial, .suspended: .orange
+    case .stopped, .unavailable: .secondary
+    }
+    return HStack(spacing: 4) {
+        Circle()
+            .fill(color)
+            .frame(width: 5, height: 5)
+            .accessibilityHidden(true)
+        Text(stateLabel(state))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+    .padding(.horizontal, 7)
+    .padding(.vertical, 3)
+    .background(color.opacity(0.12), in: Capsule())
+    .lineLimit(1)
+    .frame(minWidth: 72, alignment: .trailing)
+    .fixedSize(horizontal: true, vertical: false)
+}
+
+private func stateLabel(_ state: ResourceState) -> String {
+    switch state {
+    case .running: return "运行中"
+    case .stopped: return "已停止"
+    case .suspended: return "已挂起"
+    case .starting: return "启动中"
+    case .stopping: return "停止中"
+    case .partial: return "部分运行"
+    case .unavailable: return "不可用"
     }
 }
