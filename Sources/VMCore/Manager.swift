@@ -46,7 +46,13 @@ public actor Manager {
 
         for home in configuration.limaDirectories {
             do { result.machines += try await backends.limaMachines(home: home) }
-            catch { result.notices.append(error.localizedDescription) }
+            catch {
+                let directory = URL(fileURLWithPath: home).lastPathComponent
+                result.notices.append("Lima · \(directory) · \(error.localizedDescription)")
+                if home.hasPrefix("/Volumes/") {
+                    result.notices.append("请确认外置磁盘已挂载。如果 macOS 询问访问权限，允许后再刷新。")
+                }
+            }
         }
 
         for host in configuration.podman {

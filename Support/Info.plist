@@ -22,5 +22,7 @@
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>用于读取和管理你配置在外置磁盘上的虚拟机。</string>
 </dict>
 </plist>

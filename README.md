@@ -33,3 +33,5 @@ open .build/VirtualizationManager.app
 - `podman` 指定运行 Podman 的 Lima 虚拟机及服务组。`containers` 按启动顺序填写已有容器名，停止时会按依赖顺序执行。多个组可引用同一个数据库容器。已有健康检查的容器会等到就绪，再继续启动下一个容器。
 - `busyProbe` 可在虚拟机或服务组上指定本机探测程序。它接受 `executable` 的绝对路径和 `arguments` 参数数组。退出码 `0` 表示仍有任务，`1` 表示未检测到任务，其他情况会显示为状态未知。只有探测实际覆盖的任务可以据此判断。
 - `bootPolicy` 使用 `existing` 时，从虚拟机行启动已关闭的 Lima 实例。只有已配置为按需启动容器的实例才使用 `onDemand`，此模式可从关闭状态启动单个服务组。
+
+首次读取外置磁盘上的虚拟机时，macOS 可能会询问是否允许「虚拟化管理」访问外置磁盘。允许后从菜单刷新状态。 [Apple 外置磁盘权限说明](https://developer.apple.com/documentation/bundleresources/information-property-list/nsremovablevolumesusagedescription)
