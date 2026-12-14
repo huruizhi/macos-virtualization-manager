@@ -62,6 +62,7 @@ final class ManagerTests: XCTestCase {
         let after = await manager.snapshot()
         XCTAssertEqual(after.services.last?.state, .running)
         XCTAssertEqual(after.services.first?.state, .partial)
+        XCTAssertEqual(after.services.first?.canStop, false)
     }
 
     func testStopRechecksActiveWorkAfterConfirmation() async throws {
@@ -81,17 +82,29 @@ final class ManagerTests: XCTestCase {
         XCTAssertEqual(mutations, [])
     }
 
-    private func fixture(policy: String, vmRunning: Bool, busy: Bool = false) throws
+    func testOneIdleGroupProbeDoesNotCoverOtherGroupsOnVMShutdown() async throws {
+        let (manager, _, home) = try fixture(policy: "existing", vmRunning: true, groupProbeOnly: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let snapshot = await manager.snapshot()
+        let target = try StopTarget.machine(XCTUnwrap(snapshot.machines.first { $0.name == "dev" }))
+        let impact = try await manager.stopImpact(target)
+        XCTAssertEqual(impact.affected, ["A", "B"])
+        XCTAssertTrue(impact.activityUnknown)
+    }
+
+    private func fixture(policy: String, vmRunning: Bool, busy: Bool = false, groupProbeOnly: Bool = false) throws
         -> (Manager, FixtureCommands, URL) {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        let probe: [String: Any] = ["executable": "/fixture/probe", "arguments": []]
+        var machine: [String: Any] = ["engine": "lima", "home": home.path, "name": "dev"]
+        var groupA: [String: Any] = ["name": "A", "containers": ["db", "app-a"]]
+        if groupProbeOnly { groupA["busyProbe"] = probe } else { machine["busyProbe"] = probe }
         let data = try JSONSerialization.data(withJSONObject: [
             "limaHomes": [home.path],
-            "machines": [["engine": "lima", "home": home.path, "name": "dev",
-                          "busyProbe": ["executable": "/fixture/probe", "arguments": []]]],
+            "machines": [machine],
             "podman": [["home": home.path, "vm": "dev", "rootful": false, "bootPolicy": policy,
-                        "groups": [["name": "A", "containers": ["db", "app-a"]],
-                                   ["name": "B", "containers": ["db", "app-b"]]]]]
+                        "groups": [groupA, ["name": "B", "containers": ["db", "app-b"]]]]]
         ])
         let configuration = try JSONDecoder().decode(Configuration.self, from: data)
         let runner = FixtureCommands(home: home.path, vmRunning: vmRunning, busy: busy)

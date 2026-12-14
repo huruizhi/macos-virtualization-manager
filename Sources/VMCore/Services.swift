@@ -19,7 +19,7 @@ public struct Service: Identifiable, Equatable, Sendable {
 }
 
 enum ServiceOrder {
-    static func starting(_ groups: [[String]]) throws -> [String] {
+    static func starting(_ groups: [[String]], selecting selection: [String]? = nil) throws -> [String] {
         var dependencies: [String: [String]] = [:]
         for group in groups {
             guard Set(group).count == group.count else {
@@ -40,17 +40,16 @@ enum ServiceOrder {
             visited.insert(name)
             ordered.append(name)
         }
-        for group in groups {
-            for name in group { try visit(name) }
-        }
+        for name in selection ?? groups.flatMap({ $0 }) { try visit(name) }
         return ordered
     }
 
-    static func stopping(_ group: [String], others: [[String]], active: Set<String>) -> [String] {
-        let members = Set(group)
-        let needed = Set(others.filter { other in
-            other.contains { active.contains($0) && !members.contains($0) }
-        }.flatMap { $0 })
-        return group.reversed().filter { active.contains($0) && !needed.contains($0) }
+    static func stopping(_ group: [String], others: [[String]], active: Set<String>) throws -> [String] {
+        let groups = [group] + others
+        let selected = try starting(groups, selecting: group)
+        let members = Set(selected)
+        let survivors = others.flatMap { $0 }.filter { active.contains($0) && !members.contains($0) }
+        let needed = Set(try starting(groups, selecting: survivors))
+        return selected.reversed().filter { active.contains($0) && !needed.contains($0) }
     }
 }

@@ -167,7 +167,7 @@ struct ResourceMenu: View {
 
     private func stopConfirmation(_ value: MenuModel.Confirmation) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("确认停止").font(.callout.weight(.semibold))
+            Text("停止 \(value.target.name)？").font(.callout.weight(.semibold))
             if !value.impact.affected.isEmpty {
                 Text("将停止 " + value.impact.affected.joined(separator: "、"))
                     .font(.caption)
@@ -182,6 +182,7 @@ struct ResourceMenu: View {
                 Button("确认停止", role: .destructive) { Task { await model.confirmStop() } }
             }
             .controlSize(.small)
+            .disabled(model.progress != nil)
         }
         .padding(10)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))

@@ -92,9 +92,24 @@ struct SystemCommands: CommandRunning {
     }
 
     func launch(_ command: Command) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stderr = directory.appendingPathComponent("startup.log")
+        try Data().write(to: stderr)
+        let handle = try FileHandle(forWritingTo: stderr)
+        defer { try? handle.close() }
+
         let process = try process(command)
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        process.standardError = handle
         try process.run()
+        try await Task.sleep(nanoseconds: 800_000_000)
+        if !process.isRunning {
+            let output = Output(status: process.terminationStatus, stderr: try Data(contentsOf: stderr))
+            _ = try output.checked(command)
+            throw ManagerError.action("\(command.executable) 已退出，虚拟机未启动")
+        }
     }
 }

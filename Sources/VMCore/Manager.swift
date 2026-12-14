@@ -16,6 +16,13 @@ public struct StopImpact: Equatable, Sendable {
 public enum StopTarget: Equatable, Sendable {
     case machine(Machine)
     case service(Service)
+
+    public var name: String {
+        switch self {
+        case .machine(let machine): return machine.name
+        case .service(let service): return service.name
+        }
+    }
 }
 
 public actor Manager {
@@ -67,6 +74,7 @@ public actor Manager {
     private func services(in machine: Machine, host: Configuration.PodmanHost,
                           containers: [Container], inventoryFailed: Bool = false) -> [Service] {
         let indexed = Dictionary(containers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let active = Set(containers.filter { $0.state == .running }.map(\.name))
         let rows = host.groups.map { group -> Service in
             let members = group.containers.map { name in
                 indexed[name] ?? Container(name: name, state: machine.state == .stopped ? .stopped : .unavailable)
@@ -81,7 +89,9 @@ public actor Manager {
             let message = bootBlocked ? "此虚拟机开机会启动整套服务，请从虚拟机行启动。" : nil
             let canStart = !inventoryFailed && (machine.state == .running || machine.state == .stopped)
                 && !bootBlocked && (state == .stopped || state == .partial)
-            let canStop = machine.state == .running && members.contains(where: { $0.state == .running })
+            let others = host.groups.filter { $0.name != group.name }.map(\.containers)
+            let stoppable = (try? ServiceOrder.stopping(group.containers, others: others, active: active)) ?? []
+            let canStop = machine.state == .running && !stoppable.isEmpty
             return Service(machine: machine, name: group.name, containers: members, state: state,
                            message: message, canStart: canStart, canStop: canStop)
         }
@@ -105,7 +115,7 @@ public actor Manager {
             try await backends.start(machine)
         case .service(let service):
             let (host, group) = try configured(service)
-            let order = try ServiceOrder.starting([group.containers])
+            let order = try ServiceOrder.starting(host.groups.map(\.containers), selecting: group.containers)
             for name in order { try Backends.validateName(name) }
             let current = try await backends.machine(matching: machine)
             if current.state == .stopped {
@@ -168,28 +178,40 @@ public actor Manager {
         var affected: [String] = []
         if case .machine = target { affected = profile?.affectedServices ?? [] }
         var probes = [profile?.busyProbe].compactMap { $0 }
+        var activityUnknown = probes.isEmpty
         let host = podmanHost(for: machine)
         var ordered: [String] = []
 
         if let host {
             let inventory = try await backends.containers(in: machine, host: host)
-            guard inventory.allSatisfy({ [.running, .stopped].contains($0.state) }) else {
-                throw ManagerError.action("有容器正在变更或状态未知，请刷新后重试")
-            }
             let active = Set(inventory.filter { $0.state == .running }.map(\.name))
             switch target {
             case .machine:
+                guard inventory.allSatisfy({ [.running, .stopped].contains($0.state) }) else {
+                    throw ManagerError.action("有容器正在变更、已挂起或状态未知，请刷新后重试")
+                }
                 let activeGroups = host.groups.filter { !$0.containers.allSatisfy { !active.contains($0) } }
                 affected += activeGroups.map(\.name)
                 probes += activeGroups.compactMap(\.busyProbe)
                 let other = active.subtracting(Set(host.groups.flatMap(\.containers)))
                 affected += other.sorted()
+                if profile?.busyProbe == nil {
+                    activityUnknown = activeGroups.isEmpty || activeGroups.contains { $0.busyProbe == nil }
+                        || !other.isEmpty || !(profile?.affectedServices ?? []).isEmpty
+                }
                 ordered = try ServiceOrder.starting(host.groups.map(\.containers)).reversed()
                     .filter { active.contains($0) } + other.sorted()
             case .service(let service):
                 let (_, group) = try configured(service)
-                if let probe = group.busyProbe { probes.append(probe) }
-                ordered = ServiceOrder.stopping(group.containers,
+                if let probe = group.busyProbe {
+                    probes.append(probe)
+                    activityUnknown = false
+                }
+                let relevant = Set(try ServiceOrder.starting(host.groups.map(\.containers), selecting: group.containers))
+                guard inventory.filter({ relevant.contains($0.name) }).allSatisfy({
+                    [.running, .stopped].contains($0.state)
+                }) else { throw ManagerError.action("服务组里有容器正在变更或无法停止，请刷新后重试") }
+                ordered = try ServiceOrder.stopping(group.containers,
                     others: host.groups.filter { $0.name != group.name }.map(\.containers), active: active)
                 if ordered.isEmpty {
                     throw ManagerError.action("没有可停止的容器，其他服务仍在使用共享依赖")
@@ -200,7 +222,6 @@ public actor Manager {
             throw ManagerError.action("找不到该服务组的配置")
         }
 
-        var activityUnknown = probes.isEmpty
         for probe in probes {
             let command = Command(executable: Configuration.path(probe.executable), arguments: probe.arguments, timeout: 8)
             let outcome = try? await backends.commands.run(command)

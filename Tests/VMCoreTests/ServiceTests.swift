@@ -13,11 +13,22 @@ final class ServiceTests: XCTestCase {
         XCTAssertThrowsError(try ServiceOrder.starting([["a", "b"], ["b", "a"]]))
     }
 
-    func testStoppingOneGroupKeepsDatabaseNeededByAnother() {
+    func testStoppingOneGroupKeepsDatabaseNeededByAnother() throws {
         XCTAssertEqual(
-            ServiceOrder.stopping(["db", "app-a"], others: [["db", "app-b"]],
+            try ServiceOrder.stopping(["db", "app-a"], others: [["db", "app-b"]],
                                  active: ["db", "app-a", "app-b"]),
             ["app-a"]
         )
+    }
+    func testStoppingOneGroupKeepsPrerequisitesOfSharedContainer() throws {
+        XCTAssertEqual(
+            try ServiceOrder.stopping(["db", "shared", "worker"], others: [["shared", "web"]],
+                                 active: ["db", "shared", "worker", "web"]),
+            ["worker"]
+        )
+    }
+    func testSelectedGroupStartsTransitivePrerequisiteFromAnotherGroup() throws {
+        XCTAssertEqual(try ServiceOrder.starting([["db", "shared", "worker"], ["shared", "web"]],
+                                                 selecting: ["shared", "web"]), ["db", "shared", "web"])
     }
 }
