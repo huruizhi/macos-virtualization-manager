@@ -3,6 +3,24 @@ import XCTest
 @testable import VMCore
 
 final class ManagerTests: XCTestCase {
+    func testManagedVMReportsExitedLauncherBeforeTimingOut() async throws {
+        let service = "gui/\(getuid())/local.vmbar-test"
+        let data = try JSONSerialization.data(withJSONObject: [
+            "machines": [["engine": "tart", "name": "test-mac", "launchdService": service]]
+        ])
+        let configuration = try JSONDecoder().decode(Configuration.self, from: data)
+        let runner = ExitedLauncherCommands()
+        let manager = Manager(configuration: configuration, commands: runner)
+        let snapshot = await manager.snapshot()
+        let vm = try XCTUnwrap(snapshot.machines.first { $0.name == "test-mac" })
+        do {
+            try await manager.start(.machine(vm))
+            XCTFail("Expected the exited launcher to block startup")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("启动服务已退出"), error.localizedDescription)
+        }
+    }
+
     func testColdStartWithExistingBootPolicyDoesNotStartWholeVM() async throws {
         let (manager, runner, home) = try fixture(policy: "existing", vmRunning: false)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -109,6 +127,29 @@ final class ManagerTests: XCTestCase {
         let configuration = try JSONDecoder().decode(Configuration.self, from: data)
         let runner = FixtureCommands(home: home.path, vmRunning: vmRunning, busy: busy)
         return (Manager(configuration: configuration, commands: runner), runner, home)
+    }
+}
+
+private actor ExitedLauncherCommands: CommandRunning {
+    private var polls = 0
+
+    func run(_ command: Command) async throws -> Output {
+        if command.executable == "/bin/launchctl" {
+            return Output(stdout: Data("\(Int32.max)\n".utf8))
+        }
+        if command.executable == "tart", command.arguments.first == "get" {
+            return Output(stdout: Data(#"{"OS":"darwin"}"#.utf8))
+        }
+        if command.executable == "tart", command.arguments.first == "list" {
+            polls += 1
+            guard polls <= 3 else { throw ManagerError.action("Still polling after the launcher exited") }
+            return Output(stdout: Data(#"[{"Name":"test-mac","State":"Stopped"}]"#.utf8))
+        }
+        return Output()
+    }
+
+    func launch(_ command: Command) async throws {
+        XCTFail("Expected a managed VM to launch through launchd")
     }
 }
 

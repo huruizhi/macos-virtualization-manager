@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct Backends: Sendable {
     let configuration: Configuration
@@ -54,9 +55,11 @@ struct Backends: Sendable {
         guard current.state == .stopped || (machine.engine == .tart && current.state == .suspended) else {
             throw ManagerError.action("\(machine.name) 当前无法启动")
         }
+        var launcherPID: pid_t?
         if let service = configuration.profile(for: machine)?.launchdService {
             try Self.validateLaunchdService(service)
-            _ = try await checked(Command(executable: "/bin/launchctl", arguments: ["kickstart", service]))
+            let output = try await checked(Command(executable: "/bin/launchctl", arguments: ["kickstart", "-p", service]))
+            launcherPID = pid_t(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         } else {
             switch machine.engine {
             case .tart:
@@ -66,7 +69,7 @@ struct Backends: Sendable {
                                            home: machine.home, timeout: 120))
             }
         }
-        try await waitForMachine(machine, state: .running, seconds: 60)
+        try await waitForMachine(machine, state: .running, seconds: 60, launcherPID: launcherPID)
     }
 
     func stop(_ machine: Machine) async throws {
@@ -91,9 +94,14 @@ struct Backends: Sendable {
         try await waitForMachine(machine, state: .stopped, seconds: 45)
     }
 
-    private func waitForMachine(_ machine: Machine, state: ResourceState, seconds: TimeInterval) async throws {
+    private func waitForMachine(_ machine: Machine, state: ResourceState, seconds: TimeInterval,
+                                launcherPID: pid_t? = nil) async throws {
         try await wait(seconds, message: "\(machine.name) 等待状态更新超时") {
-            try await self.machine(matching: machine).state == state
+            if try await self.machine(matching: machine).state == state { return true }
+            if let launcherPID, launcherPID > 0, kill(launcherPID, 0) == -1, errno == ESRCH {
+                throw ManagerError.action("启动服务已退出，虚拟机仍未运行。请检查启动服务日志。")
+            }
+            return false
         }
     }
 
