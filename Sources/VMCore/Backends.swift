@@ -96,12 +96,23 @@ struct Backends: Sendable {
 
     private func waitForMachine(_ machine: Machine, state: ResourceState, seconds: TimeInterval,
                                 launcherPID: pid_t? = nil) async throws {
+        var runningSince: TimeInterval?
         try await wait(seconds, message: "\(machine.name) 等待状态更新超时") {
-            if try await self.machine(matching: machine).state == state { return true }
-            if let launcherPID, launcherPID > 0, kill(launcherPID, 0) == -1, errno == ESRCH {
+            let matches = try await self.machine(matching: machine).state == state
+            guard let launcherPID, launcherPID > 0 else { return matches }
+            if kill(launcherPID, 0) == -1, errno == ESRCH {
                 throw ManagerError.action("启动服务已退出，虚拟机仍未运行。请检查启动服务日志。")
             }
-            return false
+            guard matches else {
+                runningSince = nil
+                return false
+            }
+            // Tart's running state can appear as soon as the launcher holds the VM lock.
+            // Wait through the initial device setup so an immediate exit is reported as a failure.
+            let now = ProcessInfo.processInfo.systemUptime
+            let firstSeen = runningSince ?? now
+            runningSince = firstSeen
+            return now - firstSeen >= 2
         }
     }
 

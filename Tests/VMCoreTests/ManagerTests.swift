@@ -4,12 +4,27 @@ import XCTest
 
 final class ManagerTests: XCTestCase {
     func testManagedVMReportsExitedLauncherBeforeTimingOut() async throws {
+        try await expectFailedManagedStart(using: ExitedLauncherCommands())
+    }
+
+    func testManagedVMDoesNotTreatTransientRunningStateAsStarted() async throws {
+        let launcher = Process()
+        launcher.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        launcher.arguments = ["10"]
+        try launcher.run()
+        defer {
+            if launcher.isRunning { launcher.terminate() }
+            launcher.waitUntilExit()
+        }
+        try await expectFailedManagedStart(using: ExitedLauncherCommands(launcher: launcher))
+    }
+
+    private func expectFailedManagedStart(using runner: ExitedLauncherCommands) async throws {
         let service = "gui/\(getuid())/local.vmbar-test"
         let data = try JSONSerialization.data(withJSONObject: [
             "machines": [["engine": "tart", "name": "test-mac", "launchdService": service]]
         ])
         let configuration = try JSONDecoder().decode(Configuration.self, from: data)
-        let runner = ExitedLauncherCommands()
         let manager = Manager(configuration: configuration, commands: runner)
         let snapshot = await manager.snapshot()
         let vm = try XCTUnwrap(snapshot.machines.first { $0.name == "test-mac" })
@@ -131,18 +146,32 @@ final class ManagerTests: XCTestCase {
 }
 
 private actor ExitedLauncherCommands: CommandRunning {
+    private let launcher: Process?
     private var polls = 0
+
+    init(launcher: Process? = nil) {
+        self.launcher = launcher
+    }
 
     func run(_ command: Command) async throws -> Output {
         if command.executable == "/bin/launchctl" {
-            return Output(stdout: Data("\(Int32.max)\n".utf8))
+            return Output(stdout: Data("\(launcher?.processIdentifier ?? Int32.max)\n".utf8))
         }
         if command.executable == "tart", command.arguments.first == "get" {
             return Output(stdout: Data(#"{"OS":"darwin"}"#.utf8))
         }
         if command.executable == "tart", command.arguments.first == "list" {
             polls += 1
-            guard polls <= 3 else { throw ManagerError.action("Still polling after the launcher exited") }
+            if launcher != nil, polls == 3 {
+                return Output(stdout: Data(#"[{"Name":"test-mac","State":"Running"}]"#.utf8))
+            }
+            if let launcher, polls == 4 {
+                launcher.terminate()
+                launcher.waitUntilExit()
+            }
+            guard polls <= (launcher == nil ? 3 : 4) else {
+                throw ManagerError.action("Still polling after the launcher exited")
+            }
             return Output(stdout: Data(#"[{"Name":"test-mac","State":"Stopped"}]"#.utf8))
         }
         return Output()
