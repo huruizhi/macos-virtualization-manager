@@ -5,23 +5,8 @@ struct Backends: Sendable {
     let configuration: Configuration
     let commands: any CommandRunning
 
-    private struct TartDetails: Decodable {
-        let OS: String
-    }
-
-    func tartMachines() async throws -> [Machine] {
-        let home = configuration.tartDirectory
-        let listing = try await checked(tart(["list", "--source", "local", "--format", "json"]))
-        let entries = try JSONDecoder().decode([Inventory.TartEntry].self, from: listing)
-        var systems: [String: String] = [:]
-        for entry in entries {
-            guard Self.validName(entry.name) else { continue }
-            if let data = try? await checked(tart(["get", "--format", "json", "--", entry.name])),
-               let details = try? JSONDecoder().decode(TartDetails.self, from: data) {
-                systems[entry.name] = details.OS
-            }
-        }
-        return try Inventory.tart(listing, home: home, systems: systems)
+    func tartMachines() throws -> [Machine] {
+        try Inventory.tart(home: configuration.tartDirectory)
     }
 
     func limaMachines(home: String) async throws -> [Machine] {
@@ -37,8 +22,7 @@ struct Backends: Sendable {
         let rows: [Machine]
         switch machine.engine {
         case .tart:
-            let listing = try await checked(tart(["list", "--source", "local", "--format", "json"]))
-            rows = try Inventory.tart(listing, home: machine.home, systems: [:])
+            rows = try Inventory.tart(home: machine.home)
         case .lima:
             rows = try await limaMachines(home: machine.home)
         }

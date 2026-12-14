@@ -3,28 +3,47 @@ import XCTest
 @testable import VMCore
 
 final class ManagerTests: XCTestCase {
+    func testTartInventoryReadsGuestStateWithoutInvokingTartCLI() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try makeTartMachine(home: home)
+        let data = try JSONEncoder().encode(["tartHome": home.path])
+        let configuration = try JSONDecoder().decode(Configuration.self, from: data)
+        let commands = FixtureCommands(home: home.path, vmRunning: false, busy: false)
+        let snapshot = await Manager(configuration: configuration, commands: commands).snapshot()
+        let vm = try XCTUnwrap(snapshot.machines.first { $0.name == "test-mac" })
+        XCTAssertEqual(vm.system, "macOS")
+        XCTAssertEqual(vm.state, .stopped)
+    }
+
+    private func makeTartMachine(home: URL) throws -> URL {
+        let vm = home.appendingPathComponent("vms/test-mac", isDirectory: true)
+        try FileManager.default.createDirectory(at: vm, withIntermediateDirectories: true)
+        let config = vm.appendingPathComponent("config.json")
+        try Data(#"{"os":"darwin"}"#.utf8).write(to: config)
+        for name in ["disk.img", "nvram.bin"] { try Data().write(to: vm.appendingPathComponent(name)) }
+        return config
+    }
+
     func testManagedVMReportsExitedLauncherBeforeTimingOut() async throws {
-        try await expectFailedManagedStart(using: ExitedLauncherCommands())
+        try await expectFailedManagedStart(brieflyRunning: false)
     }
 
     func testManagedVMDoesNotTreatTransientRunningStateAsStarted() async throws {
-        let launcher = Process()
-        launcher.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        launcher.arguments = ["10"]
-        try launcher.run()
-        defer {
-            if launcher.isRunning { launcher.terminate() }
-            launcher.waitUntilExit()
-        }
-        try await expectFailedManagedStart(using: ExitedLauncherCommands(launcher: launcher))
+        try await expectFailedManagedStart(brieflyRunning: true)
     }
 
-    private func expectFailedManagedStart(using runner: ExitedLauncherCommands) async throws {
+    private func expectFailedManagedStart(brieflyRunning: Bool) async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let metadata = try makeTartMachine(home: home)
         let service = "gui/\(getuid())/local.vmbar-test"
         let data = try JSONSerialization.data(withJSONObject: [
+            "tartHome": home.path,
             "machines": [["engine": "tart", "name": "test-mac", "launchdService": service]]
         ])
         let configuration = try JSONDecoder().decode(Configuration.self, from: data)
+        let runner = ExitedLauncherCommands(metadata: brieflyRunning ? metadata : nil)
         let manager = Manager(configuration: configuration, commands: runner)
         let snapshot = await manager.snapshot()
         let vm = try XCTUnwrap(snapshot.machines.first { $0.name == "test-mac" })
@@ -134,6 +153,7 @@ final class ManagerTests: XCTestCase {
         var groupA: [String: Any] = ["name": "A", "containers": ["db", "app-a"]]
         if groupProbeOnly { groupA["busyProbe"] = probe } else { machine["busyProbe"] = probe }
         let data = try JSONSerialization.data(withJSONObject: [
+            "tartHome": home.path,
             "limaHomes": [home.path],
             "machines": [machine],
             "podman": [["home": home.path, "vm": "dev", "rootful": false, "bootPolicy": policy,
@@ -146,35 +166,36 @@ final class ManagerTests: XCTestCase {
 }
 
 private actor ExitedLauncherCommands: CommandRunning {
-    private let launcher: Process?
-    private var polls = 0
+    private let metadata: URL?
+    private var launcher: Process?
 
-    init(launcher: Process? = nil) {
-        self.launcher = launcher
+    init(metadata: URL?) {
+        self.metadata = metadata
     }
 
     func run(_ command: Command) async throws -> Output {
-        if command.executable == "/bin/launchctl" {
-            return Output(stdout: Data("\(launcher?.processIdentifier ?? Int32.max)\n".utf8))
+        XCTAssertNotEqual(command.executable, "tart", "Inventory must not ask Tart to size the disk")
+        guard command.executable == "/bin/launchctl" else { return Output() }
+        guard let metadata else { return Output(stdout: Data("\(Int32.max)\n".utf8)) }
+
+        // F_GETLK only sees locks held by another process.
+        let child = Process()
+        let signal = Pipe()
+        child.standardOutput = signal
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        child.arguments = ["-c", """
+            import fcntl, sys, time
+            with open(sys.argv[1], 'r+') as config:
+                fcntl.lockf(config, fcntl.LOCK_EX)
+                print('1', end='', flush=True)
+                time.sleep(0.8)
+            """, metadata.path]
+        try child.run()
+        guard try signal.fileHandleForReading.read(upToCount: 1) == Data("1".utf8) else {
+            throw ManagerError.action("The fixture did not acquire the Tart lock")
         }
-        if command.executable == "tart", command.arguments.first == "get" {
-            return Output(stdout: Data(#"{"OS":"darwin"}"#.utf8))
-        }
-        if command.executable == "tart", command.arguments.first == "list" {
-            polls += 1
-            if launcher != nil, polls == 3 {
-                return Output(stdout: Data(#"[{"Name":"test-mac","State":"Running"}]"#.utf8))
-            }
-            if let launcher, polls == 4 {
-                launcher.terminate()
-                launcher.waitUntilExit()
-            }
-            guard polls <= (launcher == nil ? 3 : 4) else {
-                throw ManagerError.action("Still polling after the launcher exited")
-            }
-            return Output(stdout: Data(#"[{"Name":"test-mac","State":"Stopped"}]"#.utf8))
-        }
-        return Output()
+        launcher = child
+        return Output(stdout: Data("\(child.processIdentifier)\n".utf8))
     }
 
     func launch(_ command: Command) async throws {
@@ -199,7 +220,10 @@ private actor FixtureCommands: CommandRunning {
     func setBusy() { busy = true }
 
     func run(_ command: Command) async throws -> Output {
-        if command.executable == "tart" { return text("[]") }
+        if command.executable == "tart" {
+            XCTFail("Inventory must not ask Tart to size the disk")
+            return text("[]")
+        }
         if command.executable == "/fixture/probe" { return Output(status: busy ? 0 : 1) }
         let args = command.arguments
         if args.first == "list" {

@@ -41,7 +41,7 @@ public actor Manager {
 
     public func snapshot() async -> Snapshot {
         var result = Snapshot()
-        do { result.machines = try await backends.tartMachines() }
+        do { result.machines = try backends.tartMachines() }
         catch { result.notices.append("Tart · \(error.localizedDescription)") }
 
         for home in configuration.limaDirectories {

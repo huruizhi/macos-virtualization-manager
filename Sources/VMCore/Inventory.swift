@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct Machine: Identifiable, Equatable, Sendable {
     public enum Engine: String, Codable, Sendable { case tart, lima }
@@ -24,23 +25,57 @@ public enum ManagerError: LocalizedError, Equatable {
 }
 
 enum Inventory {
-    struct TartEntry: Decodable {
-        let name: String
-        let state: String
-        enum CodingKeys: String, CodingKey { case name = "Name", state = "State" }
+    private struct TartMetadata: Decodable {
+        let os: String?
     }
 
     struct LimaEntry: Decodable {
         let name: String
         let status: String
     }
-    static func tart(_ json: Data, home: String, systems: [String: String]) throws -> [Machine] {
-        try JSONDecoder().decode([TartEntry].self, from: json).map { entry in
-            Machine(engine: .tart, home: home, name: entry.name,
-                    system: systems[entry.name] == "darwin" ? "macOS" :
-                        (systems[entry.name] == "linux" ? "Linux" : "系统未知"),
-                    state: state(entry.state))
+    static func tart(home: String) throws -> [Machine] {
+        let base = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("vms", isDirectory: true)
+        let directories: [URL]
+        do {
+            directories = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
         }
+        return try directories.compactMap { try tartMachine(in: $0, home: home) }
+    }
+
+    private static func tartMachine(in directory: URL, home: String) throws -> Machine? {
+        let files = FileManager.default
+        let configuration = directory.appendingPathComponent("config.json")
+        let hasDisk = files.fileExists(atPath: directory.appendingPathComponent("disk.img").path)
+        let hasOverlay = files.fileExists(atPath: directory.appendingPathComponent("overlay.asif").path)
+        let hasStack = hasOverlay && files.fileExists(atPath: directory.appendingPathComponent("manifest.json").path)
+        guard files.fileExists(atPath: directory.appendingPathComponent("nvram.bin").path),
+              hasDisk ? !hasOverlay : hasStack else { return nil }
+
+        // Tart holds a POSIX write lock on config.json. Querying it without taking a lock
+        // avoids the disk-size probes in `tart list` and `tart get`, which contend with ASIF startup.
+        let descriptor = open(configuration.path, O_RDONLY | O_CLOEXEC)
+        if descriptor == -1 {
+            if errno == ENOENT { return nil }
+            throw ManagerError.action("无法读取 Tart 虚拟机 \(directory.lastPathComponent) 的配置")
+        }
+        defer { close(descriptor) }
+        var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_RDLCK), l_whence: Int16(SEEK_SET))
+        guard fcntl(descriptor, F_GETLK, &lock) == 0 else {
+            throw ManagerError.action("无法读取 Tart 虚拟机 \(directory.lastPathComponent) 的运行状态")
+        }
+
+        let savedState = directory.appendingPathComponent("state.vzvmsave")
+        let state: ResourceState = lock.l_type != F_UNLCK ? .running :
+            (files.fileExists(atPath: savedState.path) ? .suspended : .stopped)
+        let metadata = try? JSONDecoder().decode(TartMetadata.self, from: Data(contentsOf: configuration))
+        let system: String = switch metadata?.os {
+        case "darwin": "macOS"
+        case "linux": "Linux"
+        default: "系统未知"
+        }
+        return Machine(engine: .tart, home: home, name: directory.lastPathComponent, system: system, state: state)
     }
 
     static func lima(_ json: Data, home: String) throws -> [Machine] {
