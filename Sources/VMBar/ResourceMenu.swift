@@ -54,13 +54,9 @@ struct ResourceMenu: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "server.rack")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 34, height: 34)
-                .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
+            Image(nsImage: DeckMark.tileImage(size: 34))
                 .accessibilityHidden(true)
-            Text("虚拟化管理")
+            Text(DeckMark.name)
                 .font(.system(size: 16, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()

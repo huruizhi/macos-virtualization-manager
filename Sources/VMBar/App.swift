@@ -26,8 +26,8 @@ private final class StatusMenu: NSObject, NSApplicationDelegate {
 
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: "虚拟化管理")
-            button.toolTip = "虚拟化管理"
+            button.image = DeckMark.menuImage()
+            button.toolTip = DeckMark.name
             button.target = self
             button.action = #selector(toggleMenu)
         }

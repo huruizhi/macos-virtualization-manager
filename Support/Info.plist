@@ -3,15 +3,17 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>虚拟化管理</string>
+    <string>VM Deck</string>
     <key>CFBundleExecutable</key>
     <string>VirtualizationManager</string>
     <key>CFBundleIdentifier</key>
     <string>com.huruizhi.VirtualizationManager</string>
+    <key>CFBundleIconFile</key>
+    <string>VMDeck.icns</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>VirtualizationManager</string>
+    <string>VM Deck</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

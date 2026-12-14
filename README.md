@@ -1,4 +1,4 @@
-# macOS 虚拟化管理系统
+# VM Deck
 
 在 Mac 上按需启动虚拟机和容器服务，用完后停止，释放宿主机内存。
 
@@ -19,10 +19,10 @@
 ```sh
 swift test
 ./scripts/build-app.sh
-open .build/VirtualizationManager.app
+open ".build/VM Deck.app"
 ```
 
-应用启动后从菜单栏的服务器图标打开。默认会读取 Tart 和默认 Lima 目录中的虚拟机。每次打开菜单都会重新读取实际状态，底部显示读取时间。也可以点击右上角手动刷新，点击服务组名称查看容器详情。
+应用启动后从菜单栏的叠层图标打开。默认会读取 Tart 和默认 Lima 目录中的虚拟机。每次打开菜单都会重新读取实际状态，底部显示读取时间。也可以点击右上角手动刷新，点击服务组名称查看容器详情。
 
 ## 接入现有虚拟机和服务
 
@@ -34,4 +34,4 @@ open .build/VirtualizationManager.app
 - `busyProbe` 可在虚拟机或服务组上指定本机探测程序。它接受 `executable` 的绝对路径和 `arguments` 参数数组。退出码 `0` 表示仍有任务，`1` 表示未检测到任务，其他情况会显示为状态未知。只有探测实际覆盖的任务可以据此判断。
 - `bootPolicy` 使用 `existing` 时，从虚拟机行启动已关闭的 Lima 实例。只有已配置为按需启动容器的实例才使用 `onDemand`，此模式可从关闭状态启动单个服务组。
 
-首次读取外置磁盘上的虚拟机时，macOS 可能会询问是否允许「虚拟化管理」访问外置磁盘。允许后从菜单刷新状态。 [Apple 外置磁盘权限说明](https://developer.apple.com/documentation/bundleresources/information-property-list/nsremovablevolumesusagedescription)
+首次读取外置磁盘上的虚拟机时，macOS 可能会询问是否允许 VM Deck 访问外置磁盘。允许后从菜单刷新状态。 [Apple 外置磁盘权限说明](https://developer.apple.com/documentation/bundleresources/information-property-list/nsremovablevolumesusagedescription)
