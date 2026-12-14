@@ -7,7 +7,7 @@ let package = Package(
     products: [.executable(name: "VirtualizationManager", targets: ["VMBar"])],
     targets: [
         .target(name: "VMCore"),
-        .executableTarget(name: "VMBar", dependencies: ["VMCore"]),
+        .executableTarget(name: "VMBar", dependencies: ["VMCore"], resources: [.process("Resources")]),
         .testTarget(name: "VMCoreTests", dependencies: ["VMCore"])
     ]
 )

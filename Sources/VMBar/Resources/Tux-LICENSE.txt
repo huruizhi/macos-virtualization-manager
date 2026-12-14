@@ -1,0 +1,3 @@
+Tux, the Linux penguin, by Larry Ewing (lewing@isc.tamu.edu) and The GIMP.
+Use and modification are permitted with attribution to Larry Ewing and The GIMP.
+PNG source: https://commons.wikimedia.org/wiki/File:Tux.png

@@ -4,6 +4,8 @@ import VMCore
 
 struct ResourceMenu: View {
     @ObservedObject var model: MenuModel
+    @MainActor private static let linuxIcon = Bundle.module.url(forResource: "Tux", withExtension: "png")
+        .flatMap(NSImage.init(contentsOf:))
 
     var body: some View {
         VStack(spacing: 0) {
@@ -131,9 +133,10 @@ struct ResourceMenu: View {
         let resuming = machine.engine == .tart && machine.state == .suspended
         let target = StopTarget.machine(machine)
         return HStack(spacing: 10) {
-            resourceTitle(machine.name, detail: machine.system + (machine.engine == .tart ? " · Tart" : " · Lima"),
-                          icon: machine.engine == .tart ? "macwindow" : "server.rack")
-                .help(machine.home)
+            resourceTitle(machine.name, detail: machine.system + (machine.engine == .tart ? " · Tart" : " · Lima")) {
+                machineIcon(for: machine.system)
+            }
+            .help(machine.home)
             Spacer(minLength: 2)
             stateBadge(model.pendingState(for: target) ?? machine.state)
             actions(for: target, canStart: machine.state == .stopped || resuming,
@@ -141,6 +144,24 @@ struct ResourceMenu: View {
         }
         .padding(.horizontal, 10)
         .frame(minHeight: 45)
+    }
+
+    @ViewBuilder
+    private func machineIcon(for system: String) -> some View {
+        if system == "macOS" {
+            Image(systemName: "apple.logo")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.primary)
+        } else if system == "Linux", let icon = Self.linuxIcon {
+            Image(nsImage: icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
+        } else {
+            Image(systemName: "desktopcomputer")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func serviceRow(_ service: Service) -> some View {
@@ -252,7 +273,11 @@ private struct ServiceRow<Actions: View>: View {
                     expanded.toggle()
                 } label: {
                     HStack(spacing: 6) {
-                        resourceTitle(service.name, detail: service.machine.name, icon: "shippingbox")
+                        resourceTitle(service.name, detail: service.machine.name) {
+                            Image(systemName: "shippingbox")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(.secondary)
@@ -295,11 +320,9 @@ private struct ServiceRow<Actions: View>: View {
     }
 }
 
-private func resourceTitle(_ title: String, detail: String, icon: String) -> some View {
+private func resourceTitle<Icon: View>(_ title: String, detail: String, @ViewBuilder icon: () -> Icon) -> some View {
     HStack(spacing: 8) {
-        Image(systemName: icon)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(.secondary)
+        icon()
             .frame(width: 28, height: 28)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
             .accessibilityHidden(true)
